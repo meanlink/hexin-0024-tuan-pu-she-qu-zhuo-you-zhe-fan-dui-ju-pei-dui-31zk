@@ -1,5 +1,6 @@
 from core.errors import DomainError
 from core.jobs import enqueue
+from domain import opening
 from domain.seasons import require
 
 
@@ -40,8 +41,31 @@ def schedule(conn, code):
 def lock_tables(conn, code, number):
     require(conn, code, lock=True)
     row = current(conn, code, number, lock=True)
+    if row["state"] == "locked":
+        # 幂等重放：两名值班员并发锁桌、或一人中断后重试时，第二次及以后的
+        # 锁定直接返回第一次锁定的桌单，先手绝不重新生成。
+        return row
     if row["state"] != "draft":
         raise DomainError(409, "Only a completed draft can be locked")
+
+    boards = conn.execute(
+        "SELECT board,home,away FROM pairings "
+        "WHERE season_code=%s AND round_number=%s ORDER BY board FOR UPDATE",
+        (code, number),
+    ).fetchall()
+    if not boards:
+        raise DomainError(409, "This round has no board assignments to lock")
+
+    first_players = opening.assign_openings(conn, code, number, boards)
+    for board in boards:
+        first_player = first_players[board["board"]]
+        if first_player not in (board["home"], board["away"]):
+            raise DomainError(500, "Opening assignment is not seated on the board")
+        conn.execute(
+            "UPDATE pairings SET first_player=%s "
+            "WHERE season_code=%s AND round_number=%s AND board=%s",
+            (first_player, code, number, board["board"]),
+        )
     return conn.execute(
         "UPDATE rounds SET state='locked' WHERE season_code=%s AND number=%s RETURNING *", (code, number)
     ).fetchone()

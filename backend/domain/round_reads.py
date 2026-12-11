@@ -7,7 +7,8 @@ from domain.rounds import current
 def detail(conn, code, number):
     row = current(conn, code, number)
     boards = conn.execute(
-        "SELECT p.board,p.home,p.away,p.score_gap,r.winner,r.recorded_at "
+        "SELECT p.board,p.home,p.away,p.first_player,p.first_player AS first,"
+        "p.score_gap,r.winner,r.recorded_at "
         "FROM pairings p LEFT JOIN receipts r USING(season_code,round_number,board) "
         "WHERE p.season_code=%s AND p.round_number=%s ORDER BY p.board",
         (code, number),

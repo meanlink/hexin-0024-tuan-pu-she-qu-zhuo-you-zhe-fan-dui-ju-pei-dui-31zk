@@ -5,7 +5,8 @@ from domain.seasons import require
 def list_entrants(conn, code):
     require(conn, code)
     return conn.execute(
-        "SELECT nickname,preferred_game,active FROM entrants WHERE season_code=%s ORDER BY nickname", (code,)
+        "SELECT nickname,preferred_game,active,reg_seq FROM entrants "
+        "WHERE season_code=%s ORDER BY nickname", (code,)
     ).fetchall()
 
 
@@ -18,9 +19,15 @@ def register(conn, code, entry):
     ).fetchone()["total"]
     if count >= 2 * season["board_limit"]:
         raise DomainError(409, "Physical tables are full")
+    # 赛季行锁已把同一赛季的报名串行化；序号即值班员看到的报名次序。
+    reg_seq = conn.execute(
+        "SELECT coalesce(max(reg_seq), 0) + 1 AS seq FROM entrants WHERE season_code=%s",
+        (code,),
+    ).fetchone()["seq"]
     return conn.execute(
-        "INSERT INTO entrants(season_code,nickname,preferred_game) VALUES (%s,%s,%s) RETURNING *",
-        (code, entry.nickname, entry.preferred_game),
+        "INSERT INTO entrants(season_code,nickname,preferred_game,reg_seq) "
+        "VALUES (%s,%s,%s,%s) RETURNING *",
+        (code, entry.nickname, entry.preferred_game, reg_seq),
     ).fetchone()
 
 
